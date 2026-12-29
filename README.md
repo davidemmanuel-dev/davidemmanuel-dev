@@ -65,8 +65,8 @@ More about each one, with case studies, on my [portfolio](https://davidemmanuel-
 ## GitHub activity
 
 <p align="center">
-  <img height="165" src="https://github-readme-stats.vercel.app/api?username=davidemmanuel-dev&show_icons=true&count_private=true&include_all_commits=true&theme=tokyonight&hide_border=true&bg_color=0d1424" alt="David's GitHub stats">
-  <img height="165" src="https://github-readme-stats.vercel.app/api/top-langs/?username=davidemmanuel-dev&layout=compact&theme=tokyonight&hide_border=true&bg_color=0d1424" alt="Most used languages">
+  <img height="165" src="https://raw.githubusercontent.com/davidemmanuel-dev/davidemmanuel-dev/output/github-stats.svg" alt="David's GitHub stats">
+  <img height="165" src="https://raw.githubusercontent.com/davidemmanuel-dev/davidemmanuel-dev/output/top-langs.svg" alt="Most used languages">
 </p>
 
 <p align="center">

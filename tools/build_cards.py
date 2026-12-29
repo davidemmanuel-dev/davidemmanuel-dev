@@ -1,182 +1,195 @@
-import hashlib, os, sys, html
-OUT = sys.argv[1]
-os.makedirs(f"{OUT}/assets", exist_ok=True)
+"""Draws the profile's SVG cards in the portfolio's look (cream paper, ink, signal orange,
+blueprint blue, Geist fonts). Usage: python3 tools/build_cards.py REPO_DIR PORTFOLIO_DIR"""
+import base64, html, io, os, re, sys
+from fontTools.ttLib import TTFont
+from PIL import Image
+
+REPO, PORT = sys.argv[1], sys.argv[2]
+A = os.path.join(REPO, "assets"); FONTS = os.path.join(A, "fonts")
 esc = html.escape
-MONO = "ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,'Liberation Mono','DejaVu Sans Mono',monospace"
-SANS = "-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif"
+PAPER, PAPER2, INK, INK2, MUTE = "#f3f0e8", "#e9e4d9", "#121212", "#3b3934", "#66625a"
+SIG, SIGINK, BP, BPLINE = "#f5461a", "#b83310", "#1235d6", "rgba(214,222,255,.16)"
 
-# ---------- 5x7 bitmap letters for the monogram ----------
-FONT = {
- "D": ["1111","1001","1001","1001","1001","1001","1111"],
- "E": ["1111","1000","1000","1110","1000","1000","1111"],
-}
-def monogram(text, scale=3):
-    rows = ["" for _ in range(7)]
-    for i, ch in enumerate(text):
-        for r in range(7):
-            rows[r] += FONT[ch][r] + ("0" if i < len(text)-1 else "")
-    grid = []
-    for r in rows:
-        line = "".join(c*scale for c in r)
-        for _ in range(scale): grid.append(line)
-    grid = [list(r) for r in grid]
-    if text[0] == "D":   # round the D's right corners
-        w = 4*scale; n = len(grid)
-        for (r, c) in [(0,w-1),(0,w-2),(1,w-1),(n-1,w-1),(n-1,w-2),(n-2,w-1)]:
-            grid[r][c] = "0"
-    return ["".join(r) for r in grid]
+def b64(path): return base64.b64encode(open(path, "rb").read()).decode()
+FACES = {"sans4": ("Geist", 400, "Geist-Regular"), "sans6": ("Geist", 600, "Geist-SemiBold"),
+         "sans8": ("Geist", 800, "Geist-ExtraBold"), "mono4": ("Geist Mono", 400, "GeistMono-Regular"),
+         "mono5": ("Geist Mono", 500, "GeistMono-Medium")}
+def fontface(keys):
+    return "".join(f"@font-face{{font-family:'{FACES[k][0]}';font-weight:{FACES[k][1]};"
+                   f"src:url(data:font/woff2;base64,{b64(os.path.join(FONTS, FACES[k][2]+'.woff2'))}) format('woff2')}}"
+                   for k in keys)
+_m = {}
+def width(text, key, size, spacing=0):
+    if key not in _m:
+        f = TTFont(os.path.join(FONTS, FACES[key][2] + ".woff2"))
+        _m[key] = (f.getBestCmap(), f["hmtx"].metrics, f["head"].unitsPerEm)
+    cmap, hm, upm = _m[key]
+    return sum(hm.get(cmap.get(ord(c), ".notdef"), (500, 0))[0] for c in text) * size / upm + spacing * len(text)
+def wrap(text, key, size, maxw):
+    out, cur = [], ""
+    for w in text.split():
+        t = (cur + " " + w).strip()
+        if width(t, key, size) > maxw and cur: out.append(cur); cur = w
+        else: cur = t
+    return out + [cur]
 
-def terminal_card():
-    W, H = 900, 400
-    g = monogram("DE", 3)          # 21 rows x 27 cols
-    lx, ly, lw, lh = 28, 64, 300, 308
-    cs = 9.0
-    gw, gh = len(g[0])*cs, len(g)*cs
-    ox, oy = lx + (lw-gw)/2, ly + (lh-gh)/2
-    seed = 7
-    cells = []
-    on_set = set()
-    for gr,row_ in enumerate(g):
-        for gc,ch in enumerate(row_):
-            if ch == "1":
-                seed = (seed*1103515245 + 12345) & 0x7fffffff
-                op = 0.55 + (seed % 45)/100
-                x = ox+gc*cs; y = oy+gr*cs
-                on_set.add((round(x),round(y)))
-                cells.append(f'<rect x="{x+1:.1f}" y="{y+1:.1f}" width="{cs-2:.1f}" height="{cs-2:.1f}" rx="1.5" fill="#818cf8" fill-opacity="{op:.2f}"/>')
-    y = oy - cs*int((oy-ly)//cs)
-    while y < ly+lh:
-        x = ox - cs*int((ox-lx)//cs)
-        while x < lx+lw:
-            seed = (seed*1103515245 + 12345) & 0x7fffffff
-            if (round(x),round(y)) not in on_set and seed % 3 == 0:
-                cells.append(f'<circle cx="{x+cs/2:.1f}" cy="{y+cs/2:.1f}" r="1" fill="#64748b" fill-opacity="0.4"/>')
-            x += cs
-        y += cs
-    art = "\n".join(cells)
-    fs = 12
-    info = [
-        ("Name", "David Emmanuel"),
-        ("Role", "Software developer"),
-        ("Focus", "Frontend &amp; backend"),
-        ("Studying", "Computer Science, Miva Open University"),
-        ("Location", "Ibadan, Nigeria"),
-        ("Learning", "HTML, CSS, Python"),
-    ]
-    rx = 360; y = 104
-    out = []
-    def row(k, v, y):
-        dots = "." * max(3, 54 - len(k) - len(html.unescape(v)))
-        return (f'<text x="{rx}" y="{y}" class="t"><tspan class="b">·</tspan> <tspan class="k">{k}:</tspan> '
-                f'<tspan class="d">{dots}</tspan> <tspan class="v">{v}</tspan></text>')
-    out.append(f'<text x="{rx}" y="{y-20}" class="h">david@github</text><line x1="{rx+112}" y1="{y-24}" x2="{W-32}" y2="{y-24}" class="rule"/>')
-    for k,v in info:
-        out.append(row(k,v,y)); y += 21
-    y += 14
-    out.append(f'<text x="{rx}" y="{y}" class="s">— About</text><line x1="{rx+64}" y1="{y-4}" x2="{W-32}" y2="{y-4}" class="rule"/>'); y += 22
-    out.append(f'<text x="{rx+12}" y="{y}" class="t v">I build web products for problems I see around me,</text>'); y += 19
-    out.append(f'<text x="{rx+12}" y="{y}" class="t v">like small businesses losing track of WhatsApp leads.</text>'); y += 30
-    out.append(f'<text x="{rx}" y="{y}" class="s">— Contact</text><line x1="{rx+80}" y1="{y-4}" x2="{W-32}" y2="{y-4}" class="rule"/>'); y += 22
-    out.append(row("GitHub", "github.com/davidemmanuel-dev", y)); y += 21
-    out.append(row("Website", "davidemmanuel-dev.vercel.app", y)); y += 21
-    out.append(f'<text x="{rx}" y="{y+10}" class="t"><tspan class="k">$</tspan> <tspan class="v">open to internships &amp; freelance</tspan></text><rect x="{rx+266}" y="{y-1}" width="8" height="14" class="cur"/>')
-    svg = f'''<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{H}" viewBox="0 0 {W} {H}" role="img" aria-label="David Emmanuel, student developer in Ibadan, Nigeria">
-<title>David Emmanuel · README.md</title>
-<defs>
- <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-  <stop offset="0" stop-color="#14112a"/><stop offset="0.55" stop-color="#0f1b2e"/><stop offset="1" stop-color="#0b2b2f"/>
- </linearGradient>
- <radialGradient id="glow" cx="0.75" cy="0" r="0.7"><stop offset="0" stop-color="#7c3aed" stop-opacity="0.35"/><stop offset="1" stop-color="#7c3aed" stop-opacity="0"/></radialGradient>
- <radialGradient id="glow2" cx="1" cy="1" r="0.6"><stop offset="0" stop-color="#14b8a6" stop-opacity="0.30"/><stop offset="1" stop-color="#14b8a6" stop-opacity="0"/></radialGradient>
- <clipPath id="panel"><rect x="{lx}" y="{ly}" width="{lw}" height="{lh}" rx="12"/></clipPath>
-</defs>
-<style>
- .t,.h,.s,.art,.tab{{font-family:{MONO}}}
- .t{{font-size:13px}} .k{{fill:#7dd3fc;font-weight:600}} .v{{fill:#e2e8f0}} .d{{fill:#3b4a63}} .b{{fill:#5eead4}}
- .h{{font-size:14px;fill:#c4b5fd;font-weight:700}} .s{{font-size:13px;fill:#5eead4;font-weight:600}}
- .rule{{stroke:#334155;stroke-width:1}}
- .art{{font-size:{fs:.2f}px;fill:#818cf8;white-space:pre}}
- .tab{{font-size:12px;fill:#cbd5e1}}
- .cur{{fill:#5eead4;animation:blink 1.1s steps(1) infinite}}
- @keyframes blink{{50%{{opacity:0}}}}
- .scan{{animation:scan 4s linear infinite}}
- @keyframes scan{{0%{{transform:translateY(0)}}100%{{transform:translateY({lh-4}px)}}}}
-</style>
-<rect width="{W}" height="{H}" rx="18" fill="url(#bg)"/>
-<rect width="{W}" height="{H}" rx="18" fill="url(#glow)"/>
-<rect width="{W}" height="{H}" rx="18" fill="url(#glow2)"/>
-<rect x="0.5" y="0.5" width="{W-1}" height="{H-1}" rx="18" fill="none" stroke="#2a3550"/>
-<circle cx="28" cy="26" r="6" fill="#ff5f57"/><circle cx="48" cy="26" r="6" fill="#febc2e"/><circle cx="68" cy="26" r="6" fill="#28c840"/>
-<rect x="88" y="14" width="104" height="24" rx="6" fill="#1e293b"/>
-<rect x="100" y="20" width="10" height="12" rx="2" fill="none" stroke="#94a3b8"/><text x="118" y="30" class="tab">README.md</text>
-<text x="{W-24}" y="30" class="tab" text-anchor="end" fill="#64748b">~/davidemmanuel-dev</text>
-<rect x="{lx}" y="{ly}" width="{lw}" height="{lh}" rx="12" fill="#0b1020" fill-opacity="0.7" stroke="#26324a"/>
-<g clip-path="url(#panel)">
-{art}
-<rect x="{lx}" y="{ly}" width="{lw}" height="2" fill="#5eead4" fill-opacity="0.6" class="scan"/>
+SANS = "'Geist',system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif"
+MONO = "'Geist Mono',ui-monospace,SFMono-Regular,Menlo,Consolas,monospace"
+BASE = f""".s{{font-family:{SANS}}} .m{{font-family:{MONO}}}
+ .live{{animation:pulse 1.8s ease-in-out infinite}} @keyframes pulse{{50%{{opacity:.3}}}}"""
+
+def blueprint(cx, cy, r, step=26, cid="bp"):
+    lines = []
+    x = cx - r
+    while x <= cx + r: lines.append(f'<line x1="{x:.0f}" y1="{cy-r}" x2="{x:.0f}" y2="{cy+r}"/>'); x += step
+    y = cy - r
+    while y <= cy + r: lines.append(f'<line x1="{cx-r}" y1="{y:.0f}" x2="{cx+r}" y2="{y:.0f}"/>'); y += step
+    return (f'<clipPath id="{cid}"><circle cx="{cx}" cy="{cy}" r="{r}"/></clipPath>'
+            f'<circle cx="{cx}" cy="{cy}" r="{r+9}" fill="none" stroke="{INK}" stroke-width="1.5"/>'
+            f'<circle cx="{cx}" cy="{cy}" r="{r}" fill="{BP}"/>'
+            f'<g clip-path="url(#{cid})" stroke="{BPLINE}" stroke-width="1">{"".join(lines)}</g>')
+
+def hero():
+    W, H = 900, 430
+    eyebrow = "SOFTWARE DEVELOPER · IBADAN, NIGERIA"
+    ew = width(eyebrow, "mono5", 13, 1.2)
+    name2w = width("Emmanuel", "sans8", 92, -3.2)
+    info = ["Computer Science student, Miva Open University",
+            "Learning HTML, CSS and Python",
+            "Open to remote roles, internships & freelance"]
+    rows = "".join(f'<rect x="52" y="{344+i*24-9}" width="6" height="6" fill="{SIG}"/>'
+                   f'<text x="68" y="{344+i*24}" class="m" font-size="13" fill="{MUTE}">{esc(t)}</text>'
+                   for i, t in enumerate(info))
+    svg = f'''<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{H}" viewBox="0 0 {W} {H}" role="img" aria-label="David Emmanuel. Software developer in Ibadan, Nigeria. I design it. Then I build it.">
+<title>David Emmanuel</title>
+<style>{fontface(["sans4","sans8","mono4","mono5"])} {BASE}
+ .spin{{transform-origin:770px 420px;animation:spin 60s linear infinite}} @keyframes spin{{to{{transform:rotate(360deg)}}}}</style>
+<clipPath id="card"><rect width="{W}" height="{H}" rx="22"/></clipPath>
+<g clip-path="url(#card)">
+<rect width="{W}" height="{H}" fill="{PAPER}"/>
+<g class="spin">{blueprint(770, 420, 200)}</g>
 </g>
-{chr(10).join(out)}
+<rect x="0.75" y="0.75" width="{W-1.5}" height="{H-1.5}" rx="21.5" fill="none" stroke="{INK}" stroke-opacity=".1" stroke-width="1.5"/>
+<circle cx="58" cy="58" r="5" fill="{SIG}" class="live"/>
+<text x="74" y="63" class="m" font-size="13" font-weight="500" letter-spacing="1.2" fill="{SIGINK}">{esc(eyebrow)}</text>
+<text x="48" y="160" class="s" font-size="92" font-weight="800" letter-spacing="-3.2" fill="{INK}">David</text>
+<text x="48" y="246" class="s" font-size="92" font-weight="800" letter-spacing="-3.2" fill="{INK}">Emmanuel</text>
+<rect x="{48+name2w+4:.0f}" y="226" width="20" height="20" fill="{SIG}"/>
+<text x="50" y="296" class="s" font-size="25" fill="{INK2}">I design it. Then I build it.</text>
+{rows}
+<rect x="{W-112}" y="34" width="72" height="72" rx="16" fill="{INK}"/>
+<text x="{W-100}" y="83" class="s" font-size="32" font-weight="800" letter-spacing="-1.2" fill="{PAPER}">DE</text>
+<rect x="{W-100+width('DE','sans8',32,-1.2)+2:.0f}" y="76" width="8" height="8" fill="{SIG}"/>
 </svg>'''
-    open(f"{OUT}/assets/profile-card.svg","w").write(svg)
+    open(os.path.join(A, "profile-card.svg"), "w").write(svg)
 
-# ---------- project cards ----------
-PALETTES = [("#60a5fa","#1e3a8a"),("#34d399","#064e3b"),("#c084fc","#4c1d95"),("#fb923c","#7c2d12")]
-def identicon(name, x, y, size, color):
-    h = hashlib.sha256(name.encode()).digest()
-    cells = []
-    n = 7; cs = size/n
-    for r in range(n):
-        for c in range(4):
-            if h[(r*4+c) % len(h)] % 2 == 0:
-                for cc in {c, n-1-c}:
-                    cells.append(f'<rect x="{x+cc*cs:.1f}" y="{y+r*cs:.1f}" width="{cs-1.5:.1f}" height="{cs-1.5:.1f}" fill="{color}"/>')
-    return "".join(cells)
+def thumb(name, w, h):
+    im = Image.open(os.path.join(PORT, "img", name + ".webp")).convert("RGB")
+    r = max(w / im.width, h / im.height)
+    im = im.resize((round(im.width * r), round(im.height * r)), Image.LANCZOS)
+    l, t = (im.width - w) // 2, (im.height - h) // 2
+    im = im.crop((l, t, l + w, t + h))
+    buf = io.BytesIO(); im.save(buf, "JPEG", quality=72, optimize=True, progressive=True)
+    return base64.b64encode(buf.getvalue()).decode()
 
-def wrap(text, width):
-    words, lines, cur = text.split(), [], ""
-    for w in words:
-        if len(cur)+len(w)+1 > width: lines.append(cur); cur = w
-        else: cur = (cur+" "+w).strip()
-    if cur: lines.append(cur)
-    return lines
-
-def project_card(slug, name, tag, desc, stack, status, i):
-    W, H = 440, 170
-    fg, bgc = PALETTES[i % 4]
-    lines = wrap(desc, 44)[:3]
-    d = "".join(f'<text x="128" y="{70+j*18}" class="d">{esc(l)}</text>' for j,l in enumerate(lines))
-    chips, cx = [], 128
+def project(slug, img, title, kind, status, desc, stack):
+    W, IH = 440, 214
+    lines = wrap(desc, "sans4", 13.5, W - 48)[:3]
+    body_y = IH + 34
+    d = "".join(f'<text x="24" y="{body_y+56+i*20}" class="s" font-size="13.5" fill="{INK2}">{esc(l)}</text>' for i, l in enumerate(lines))
+    cy = body_y + 56 + len(lines) * 20 + 14
+    chips, cx = [], 24
     for s in stack:
-        w = 9 + len(s)*6.6
-        chips.append(f'<rect x="{cx}" y="128" width="{w:.0f}" height="22" rx="11" fill="#1e293b" stroke="#334155"/><text x="{cx+w/2:.1f}" y="143" class="c" text-anchor="middle">{esc(s)}</text>')
+        w = width(s, "mono4", 11.5) + 20
+        chips.append(f'<rect x="{cx:.1f}" y="{cy}" width="{w:.1f}" height="24" rx="12" fill="none" stroke="{INK}" stroke-opacity=".25"/>'
+                     f'<text x="{cx+10:.1f}" y="{cy+16}" class="m" font-size="11.5" fill="{INK}">{esc(s)}</text>')
         cx += w + 6
-    svg = f'''<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{H}" viewBox="0 0 {W} {H}" role="img" aria-label="{esc(name)}: {esc(desc)}">
-<title>{esc(name)}</title>
-<style>
- .n{{font-family:{MONO};font-size:17px;font-weight:700;fill:#f1f5f9}}
- .g{{font-family:{MONO};font-size:11px;fill:{fg}}}
- .d{{font-family:{SANS};font-size:13px;fill:#94a3b8}}
- .c{{font-family:{MONO};font-size:11px;fill:#cbd5e1}}
- .dot{{animation:p 2s ease-in-out infinite}} @keyframes p{{50%{{opacity:.35}}}}
-</style>
-<rect x="0.5" y="0.5" width="{W-1}" height="{H-1}" rx="14" fill="#0d1424" stroke="#243049"/>
-<rect x="20" y="22" width="88" height="88" rx="10" fill="{bgc}" fill-opacity="0.55"/>
-{identicon(name, 28, 30, 72, fg)}
-<text x="128" y="44" class="n">{esc(name)}</text>
-<circle cx="{W-28-len(status)*6.8:.0f}" cy="39" r="4" fill="{'#22c55e' if status=='Live' else '#eab308'}" class="dot"/>
-<text x="{W-20}" y="43" class="g" text-anchor="end">{esc(status)}</text>
+    H = cy + 24 + 24
+    tw = width(title, "sans8", 26, -0.8)
+    sw = width(status, "mono5", 11) + 30
+    dot = SIG if status != "Self-hosted" else BP
+    svg = f'''<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{H}" viewBox="0 0 {W} {H}" role="img" aria-label="{esc(title)}: {esc(desc)}">
+<title>{esc(title)}</title>
+<style>{fontface(["sans4","sans8","mono4","mono5"])} {BASE}</style>
+<clipPath id="c"><rect width="{W}" height="{H}" rx="22"/></clipPath>
+<g clip-path="url(#c)">
+<rect width="{W}" height="{H}" fill="{PAPER}"/>
+<image href="data:image/jpeg;base64,{thumb(img, W*2, IH*2)}" x="0" y="0" width="{W}" height="{IH}" preserveAspectRatio="xMidYMid slice"/>
+<line x1="0" y1="{IH}" x2="{W}" y2="{IH}" stroke="{INK}" stroke-opacity=".12"/>
+</g>
+<rect x="0.75" y="0.75" width="{W-1.5}" height="{H-1.5}" rx="21.5" fill="none" stroke="{INK}" stroke-opacity=".12" stroke-width="1.5"/>
+<rect x="16" y="16" width="{sw:.0f}" height="24" rx="12" fill="{PAPER}" fill-opacity=".94"/>
+<circle cx="29" cy="28" r="4" fill="{dot}" class="live"/>
+<text x="39" y="32" class="m" font-size="11" font-weight="500" fill="{INK}">{esc(status)}</text>
+<text x="24" y="{body_y}" class="m" font-size="11" font-weight="500" letter-spacing="1" fill="{SIGINK}">{esc(kind.upper())}</text>
+<text x="24" y="{body_y+30}" class="s" font-size="26" font-weight="800" letter-spacing="-.8" fill="{INK}">{esc(title)}</text>
+<rect x="{24+tw+3:.0f}" y="{body_y+23}" width="7" height="7" fill="{SIG}"/>
 {d}
-{''.join(chips)}
-<text x="20" y="143" class="g">{esc(tag)}</text>
+{"".join(chips)}
 </svg>'''
-    open(f"{OUT}/assets/{slug}.svg","w").write(svg)
+    open(os.path.join(A, slug + ".svg"), "w").write(svg)
+    return H
 
-terminal_card()
-P = [
- ("leadminder","LeadMinder","web app","Tracks leads for small businesses that sell on WhatsApp, with a daily list of who to follow up.",["Next.js","TypeScript","Supabase"],"Live"),
- ("unicommand","UniCommand","web app","Free study site for Nigerian students: GPA and CGPA, deadlines, study plans and AI quizzes.",["Django","PostgreSQL","Vercel"],"Live"),
- ("vero","Vero","AI assistant","My private AI assistant on my own server. It asks before any tool changes my data.",["Next.js","FastAPI","SQLite"],"Self-hosted"),
- ("orbit","Orbit","3D web","An interactive 3D Earth with NASA maps, real sunlight and a live ISS tracker.",["React","Three.js","TS"],"Live"),
-]
-for i,p in enumerate(P): project_card(*p, i)
-print("ok")
+def icon(name):
+    p = os.path.join(PORT, "img", "icons", name + ".svg")
+    if not os.path.exists(p): return None
+    return " ".join(re.findall(r'<path[^>]* d="([^"]+)"', open(p).read()))
+
+def built_with():
+    W = 900
+    groups = [("Front end", ["HTML|html5", "CSS|css", "JavaScript|javascript", "TypeScript|typescript", "React|react", "Next.js|nextdotjs", "Tailwind CSS|tailwindcss", "Vite|vite", "Three.js"]),
+              ("Back end", ["Python|python", "Node.js|nodedotjs", "Express.js|express", "Django|django", "FastAPI|fastapi", "PostgreSQL|postgresql", "SQLite|sqlite", "Supabase|supabase"]),
+              ("Test & ship", ["Playwright", "Git & GitHub|git", "Vercel|vercel"]),
+              ("Learning now", ["HTML|html5", "CSS|css", "Python|python"])]
+    out, y = [], 76
+    x0 = 196
+    for g, items in groups:
+        out.append(f'<text x="40" y="{y+17}" class="m" font-size="11.5" font-weight="500" letter-spacing="1" fill="{SIGINK}">{esc(g.upper())}</text>')
+        x = x0
+        for it in items:
+            label, _, ic = it.partition("|")
+            path = icon(ic) if ic else None
+            tw = width(label, "sans4", 13.5)
+            w = tw + 24 + (22 if path else 0)
+            if x + w > W - 40: x = x0; y += 36
+            out.append(f'<rect x="{x:.1f}" y="{y}" width="{w:.1f}" height="28" rx="14" fill="{PAPER2}"/>')
+            tx = x + 12
+            if path:
+                out.append(f'<g transform="translate({x+12:.1f},{y+7}) scale(.5833)" fill="{INK}"><path d="{path}"/></g>')
+                tx += 22
+            out.append(f'<text x="{tx:.1f}" y="{y+19}" class="s" font-size="13.5" fill="{INK}">{esc(label)}</text>')
+            x += w + 8
+        y += 36 + 12
+        if g != groups[-1][0]:
+            out.append(f'<line x1="40" y1="{y-6}" x2="{W-40}" y2="{y-6}" stroke="{INK}" stroke-opacity=".08"/>')
+            y += 6
+    H = y + 14
+    svg = f'''<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{H}" viewBox="0 0 {W} {H}" role="img" aria-label="Built with: HTML, CSS, JavaScript, TypeScript, React, Next.js, Tailwind CSS, Vite, Three.js, Python, Node.js, Express.js, Django, FastAPI, PostgreSQL, SQLite, Supabase, Playwright, Git, GitHub, Vercel. Learning now: HTML, CSS, Python.">
+<title>Built with</title>
+<style>{fontface(["sans4","sans8","mono5"])} {BASE}</style>
+<rect width="{W}" height="{H}" rx="22" fill="{PAPER}"/>
+<rect x="0.75" y="0.75" width="{W-1.5}" height="{H-1.5}" rx="21.5" fill="none" stroke="{INK}" stroke-opacity=".1" stroke-width="1.5"/>
+<text x="40" y="50" class="s" font-size="24" font-weight="800" letter-spacing="-.6" fill="{INK}">Built with</text>
+<rect x="{40+width('Built with','sans8',24,-.6)+3:.0f}" y="44" width="6" height="6" fill="{SIG}"/>
+{"".join(out)}
+</svg>'''
+    open(os.path.join(A, "built-with.svg"), "w").write(svg)
+
+hero()
+P = [("leadminder", "leadminder", "LeadMinder", "Web app", "Live",
+      "A lead-tracking app for small businesses that sell on WhatsApp: clients, deals and quotations in one place, with a Today list of who to follow up.",
+      ["Next.js", "TypeScript", "Supabase", "Vercel"]),
+     ("unicommand", "unicommand", "UniCommand", "Web app", "Live",
+      "A free study website for Nigerian university students: GPA and CGPA in seconds, a target CGPA planner, deadlines and AI quizzes from their own notes.",
+      ["Django", "PostgreSQL", "Supabase", "Vercel"]),
+     ("vero", "vero", "Vero", "AI assistant", "Self-hosted",
+      "My own personal AI assistant on my PC and my phone: chat, notes, reminders and document search. It asks before any tool changes my data.",
+      ["Next.js", "FastAPI", "SQLite"]),
+     ("hop", "hop", "Hop", "Web app · Team project (3codedevs)", "Team build",
+      "Tells Lagos commuters when to leave and whether to rent a car instead, comparing BRT, trains, danfo, keke, ride-hailing and car rental.",
+      ["React", "TypeScript", "Vite", "MapLibre"]),
+     ("orbit", "orbit", "Orbit", "3D web experience", "Live",
+      "An interactive 3D Earth in the browser: real NASA day, night and cloud maps, sunlight placed by the current UTC time and a live ISS tracker.",
+      ["React", "TypeScript", "Three.js"])]
+for p in P: print(p[0], project(*p))
+built_with()
